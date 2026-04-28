@@ -5,10 +5,10 @@ FastAPI server that accepts webcam frames (base64 JPEG) and detects
 number of faces using MediaPipe FaceDetector (new Task API, mediapipe >= 0.10).
 
 Run with:
-    uvicorn proctoring_server:app --port 8000 --reload
+    uvicorn proctoring_server:app --host 0.0.0.0 --port $PORT
 
 Install deps:
-    pip install fastapi uvicorn opencv-python-headless mediapipe numpy python-multipart
+    pip install -r requirements.txt
 """
 
 import base64
@@ -24,6 +24,7 @@ from pydantic import BaseModel
 import urllib.request
 import os
 import ast
+import time
 
 app = FastAPI(title="Exam Proctoring Server")
 
@@ -34,6 +35,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("startup")
+def _on_startup():
+    # Print environment information so platform logs show the port and status
+    port = os.environ.get("PORT") or "<not-set>"
+    print(f"STARTUP: Exam Proctoring Server starting. PORT={port}")
+
+
+@app.get("/")
+def root():
+    return {"status": "ok", "service": "Exam Proctoring Server"}
 
 # ─── Download the MediaPipe face detection model if not cached ─────────────────
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "blaze_face_short_range.tflite")
@@ -130,6 +143,7 @@ def health_check():
 
 @app.post("/analyze", response_model=AnalysisResult)
 def analyze_frame(payload: FramePayload):
+    start_ts = time.time()
     print(f"DEBUG: Frame received for analysis. Ref image present: {bool(payload.reference_image)}")
     try:
         if not payload.frame:
@@ -294,9 +308,14 @@ def analyze_frame(payload: FramePayload):
                 import traceback
                 traceback.print_exc()
         
+        duration = (time.time() - start_ts)
+        print(f"DEBUG: Analysis completed in {duration:.3f}s")
         return AnalysisResult(face_count=1, status="ok", message="Face detected — student present")
 
     except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"DEBUG: Analysis error: {e}")
         return AnalysisResult(face_count=-1, status="error", message=f"Analysis error: {str(e)}")
 
 @app.post("/analyze_code", response_model=CodeAnalysisResult)
